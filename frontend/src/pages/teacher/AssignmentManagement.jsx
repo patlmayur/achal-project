@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
-import api from '../../api/axios';
+import api, { getAssignmentDownloadUrl } from '../../api/axios';
 import Modal from '../../components/common/Modal';
 import FileUploader from '../../components/common/FileUploader';
 import DocumentViewerModal from '../../components/common/DocumentViewerModal';
@@ -229,9 +229,7 @@ const AssignmentManagement = () => {
   };
 
   const handleDownload = (fileName) => {
-    const token = localStorage.getItem('token');
-    const url = `http://localhost:5000/api/assignments/files/download/${fileName}`;
-    window.open(url + `?token=${token}`, '_blank');
+    window.open(getAssignmentDownloadUrl(fileName), '_blank');
   };
 
   return (

@@ -13,34 +13,40 @@ import {
 } from 'firebase/auth';
 
 const firebaseConfig = {
-  apiKey: "AIzaSyDzbVZmCPBi6DBfNw22xspvmH4bynNq--E",
-  authDomain: "mayur-demo-clg.firebaseapp.com",
-  projectId: "mayur-demo-clg",
-  storageBucket: "mayur-demo-clg.firebasestorage.app",
-  messagingSenderId: "183014606777",
-  appId: "1:183014606777:web:764fee3406b45ca8779868",
-  measurementId: "G-E08LT35TEW"
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'YOUR_FIREBASE_API_KEY',
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'mayur-demo-clg.firebaseapp.com',
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'mayur-demo-clg',
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'mayur-demo-clg.firebasestorage.app',
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '183014606777',
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || '1:183014606777:web:764fee3406b45ca8779868',
+  measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || 'G-E08LT35TEW'
 };
 
-const firebaseApp = initializeApp(firebaseConfig);
-const auth = getAuth(firebaseApp);
-auth.useDeviceLanguage();
-const googleProvider = new GoogleAuthProvider();
+// Initialize Firebase
+const app = initializeApp(firebaseConfig);
 
+// Initialize Authentication
+export const auth = getAuth(app);
+auth.useDeviceLanguage();
+
+// Google Authentication
+export const googleProvider = new GoogleAuthProvider();
+
+// Initialize Analytics (browser only)
 let analytics = null;
-isSupported()
-  .then((supported) => {
-    if (supported) {
-      analytics = getAnalytics(firebaseApp);
-    }
-  })
-  .catch(() => {});
+if (typeof window !== 'undefined') {
+  isSupported()
+    .then((supported) => {
+      if (supported) {
+        analytics = getAnalytics(app);
+      }
+    })
+    .catch(() => {});
+}
 
 export {
-  firebaseApp,
+  app as firebaseApp,
   analytics,
-  auth,
-  googleProvider,
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   sendEmailVerification,
@@ -49,3 +55,5 @@ export {
   updateProfile,
   signOut
 };
+
+export default app;

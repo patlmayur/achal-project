@@ -1,6 +1,7 @@
 import React from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { getMediaUrl } from '../../api/axios';
 import {
   LayoutDashboard,
   User,
@@ -23,14 +24,6 @@ import {
   GraduationCap,
   CreditCard
 } from 'lucide-react';
-
-const getMediaUrl = (url) => {
-  if (!url) return '';
-  if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) {
-    return url;
-  }
-  return `http://127.0.0.1:5000${url.startsWith('/') ? '' : '/'}${url}`;
-};
 
 const Sidebar = () => {
   const { user } = useAuth();

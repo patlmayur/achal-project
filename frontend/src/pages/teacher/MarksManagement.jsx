@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import api from '../../api/axios';
+import api, { getAssignmentDownloadUrl } from '../../api/axios';
 import StudentAvatar from '../../components/common/StudentAvatar';
 import DocumentViewerModal from '../../components/common/DocumentViewerModal';
 import {
@@ -190,9 +190,7 @@ const MarksManagement = () => {
   };
 
   const handleDownloadFile = (fileName) => {
-    const token = localStorage.getItem('token');
-    const url = `http://localhost:5000/api/assignments/files/download/${fileName}`;
-    window.open(url + `?token=${token}`, '_blank');
+    window.open(getAssignmentDownloadUrl(fileName), '_blank');
   };
 
   const maxPoints = itemDetails?.max_marks || itemDetails?.total_marks || 25;

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import api from '../../api/axios';
+import api, { getMediaUrl } from '../../api/axios';
 import {
   User,
   Mail,
@@ -22,14 +22,6 @@ import {
   Sparkles,
   Info
 } from 'lucide-react';
-
-const getMediaUrl = (url) => {
-  if (!url) return '';
-  if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) {
-    return url;
-  }
-  return `http://127.0.0.1:5000${url.startsWith('/') ? '' : '/'}${url}`;
-};
 
 const StudentProfilePage = () => {
   const { user, updateUserProfile } = useAuth();

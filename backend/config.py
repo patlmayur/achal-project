@@ -37,6 +37,8 @@ class Config:
     def get_database_uri(cls):
         custom_uri = os.getenv('DATABASE_URL')
         if custom_uri:
+            if custom_uri.startswith('postgres://'):
+                custom_uri = custom_uri.replace('postgres://', 'postgresql://', 1)
             return custom_uri
             
         # Try MySQL connection check

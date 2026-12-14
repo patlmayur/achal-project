@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate, Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { getMediaUrl } from '../../api/axios';
 import { useNotifications } from '../../context/NotificationContext';
 import {
   Bell,
@@ -22,14 +23,6 @@ import {
   FileText,
   CreditCard
 } from 'lucide-react';
-
-const getMediaUrl = (url) => {
-  if (!url) return '';
-  if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) {
-    return url;
-  }
-  return `http://127.0.0.1:5000${url.startsWith('/') ? '' : '/'}${url}`;
-};
 
 const Navbar = () => {
   const { user, logout } = useAuth();
