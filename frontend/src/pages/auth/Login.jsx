@@ -217,7 +217,8 @@ const Login = () => {
     if (code === 'auth/too-many-requests') return 'Too many attempts. Please wait a minute and try again.';
     if (code === 'auth/popup-closed-by-user') return 'Google sign-in popup was closed before completing.';
     if (code === 'auth/operation-not-allowed') return 'Enable Email/Password & Google Sign-In in Firebase Console -> Authentication -> Sign-in method.';
-    if (code === 'auth/unauthorized-domain') return 'Add this domain (localhost) under Firebase Console -> Authentication -> Settings -> Authorized domains.';
+    if (code === 'auth/unauthorized-domain') return 'Add this domain under Firebase Console -> Authentication -> Settings -> Authorized domains.';
+    if (code.includes('api-key-not-valid')) return 'Firebase API key is missing or invalid. Set VITE_FIREBASE_API_KEY in Vercel Environment Variables (and Redeploy) or in frontend/.env.local.';
     return err?.response?.data?.error || err?.message || 'Authentication failed.';
   };
 
@@ -286,7 +287,8 @@ const Login = () => {
       if (
         code === 'auth/user-not-found' ||
         code === 'auth/invalid-credential' ||
-        code === 'auth/operation-not-allowed'
+        code === 'auth/operation-not-allowed' ||
+        code.includes('api-key-not-valid')
       ) {
         try {
           const user = await login(cleanEmail, password);

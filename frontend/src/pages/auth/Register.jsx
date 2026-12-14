@@ -47,6 +47,7 @@ const Register = () => {
     if (code === 'auth/too-many-requests') return 'Too many attempts. Please wait a minute and try again.';
     if (code === 'auth/popup-closed-by-user') return 'Google sign-in popup was closed before completing.';
     if (code === 'auth/operation-not-allowed') return 'Enable Email/Password & Google Sign-In in Firebase Console -> Authentication -> Sign-in method.';
+    if (code.includes('api-key-not-valid')) return 'Firebase API key is missing or invalid. Set VITE_FIREBASE_API_KEY in Vercel Environment Variables (and Redeploy) or in frontend/.env.local.';
     return err?.response?.data?.error || err?.message || 'Registration failed.';
   };
 
