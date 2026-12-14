@@ -96,3 +96,100 @@ def create_notification(user_id, title, message, type='info', link=None):
     except Exception as e:
         db.session.rollback()
         print(f"[Notification Error] {e}")
+
+
+def send_otp_email(to_email, otp_code, full_name='', purpose='register'):
+    """Send 6-digit OTP via SMTP if configured; otherwise fall back to dev console/response mode."""
+    import smtplib
+    from email.message import EmailMessage
+
+    smtp_host = current_app.config.get('SMTP_HOST', '').strip()
+    smtp_port = int(current_app.config.get('SMTP_PORT', 587))
+    smtp_user = current_app.config.get('SMTP_USER', '').strip()
+    smtp_password = current_app.config.get('SMTP_PASSWORD', '').strip()
+    smtp_from = current_app.config.get('SMTP_FROM', smtp_user or 'noreply@mayurdemoclg.edu.in')
+
+    subject_map = {
+        'register': 'Verify Your Email - Mayur Demo Clg ERP OTP',
+        'login': 'Login Verification Code - Mayur Demo Clg ERP',
+        'reset': 'Password Reset OTP - Mayur Demo Clg ERP'
+    }
+    subject = subject_map.get(purpose, 'Verification OTP - Mayur Demo Clg ERP')
+    greeting = f"Hello {full_name}," if full_name else "Hello,"
+    body = (
+        f"{greeting}\n\n"
+        f"Your 6-digit verification OTP is: {otp_code}\n"
+        f"This code is valid for 10 minutes. Do not share this code with anyone.\n\n"
+        f"- Mayur Demo College ERP Portal"
+    )
+
+    if smtp_host and smtp_user and smtp_password:
+        try:
+            msg = EmailMessage()
+            msg['Subject'] = subject
+            msg['From'] = smtp_from
+            msg['To'] = to_email
+            msg.set_content(body)
+
+            if smtp_port == 465:
+                with smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=10) as server:
+                    server.login(smtp_user, smtp_password)
+                    server.send_message(msg)
+            else:
+                with smtplib.SMTP(smtp_host, smtp_port, timeout=10) as server:
+                    server.starttls()
+                    server.login(smtp_user, smtp_password)
+                    server.send_message(msg)
+
+            return {'sent': True, 'mode': 'smtp'}
+        except Exception as exc:
+            print(f"[SMTP Warning] Failed to send email to {to_email}: {exc}")
+            return {'sent': False, 'mode': 'dev', 'dev_otp': otp_code, 'smtp_error': str(exc)}
+
+    print(f"[DEV OTP] Purpose={purpose} | To={to_email} | OTP={otp_code}")
+    return {'sent': False, 'mode': 'dev', 'dev_otp': otp_code}
+
+
+_FIREBASE_CERTS_CACHE = {'certs': None, 'fetched_at': 0}
+
+
+def verify_firebase_id_token(id_token, project_id='mayur-demo-clg'):
+    """Verify a Firebase ID token against Google's public x509 certificates."""
+    import json
+    import time
+    import urllib.request
+    import jwt
+    from cryptography.x509 import load_pem_x509_certificate
+
+    if not id_token:
+        raise ValueError('Missing Firebase ID token')
+
+    header = jwt.get_unverified_header(id_token)
+    kid = header.get('kid')
+    if not kid:
+        raise ValueError('Invalid Firebase token header (missing kid)')
+
+    now_ts = time.time()
+    certs = _FIREBASE_CERTS_CACHE.get('certs')
+    if not certs or (now_ts - _FIREBASE_CERTS_CACHE.get('fetched_at', 0)) > 3600 or kid not in certs:
+        url = 'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com'
+        with urllib.request.urlopen(url, timeout=10) as resp:
+            certs = json.loads(resp.read().decode('utf-8'))
+        _FIREBASE_CERTS_CACHE['certs'] = certs
+        _FIREBASE_CERTS_CACHE['fetched_at'] = now_ts
+
+    pem_cert = certs.get(kid)
+    if not pem_cert:
+        raise ValueError('Unable to find matching Firebase signing certificate')
+
+    public_key = load_pem_x509_certificate(pem_cert.encode('utf-8')).public_key()
+    decoded = jwt.decode(
+        id_token,
+        public_key,
+        algorithms=['RS256'],
+        audience=project_id,
+        issuer=f'https://securetoken.google.com/{project_id}'
+    )
+    if not decoded.get('sub'):
+        raise ValueError('Invalid Firebase token subject')
+    return decoded

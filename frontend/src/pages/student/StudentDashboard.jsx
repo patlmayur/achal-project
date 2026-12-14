@@ -55,6 +55,7 @@ const StudentDashboard = () => {
   const attendancePct = attendance.overall_percentage !== undefined ? `${attendance.overall_percentage}%` : '0%';
   const pendingWork = data?.pending_work || [];
   const upcomingQuizzes = data?.upcoming_quizzes || [];
+  const bulletinQuizzes = data?.bulletin_quizzes || upcomingQuizzes;
   const unreadNotifs = data?.unread_notifications_count || 0;
 
   // Real dynamic KPI counts
@@ -194,23 +195,88 @@ const StudentDashboard = () => {
             <span>BULLETIN BOARD</span>
           </div>
           <div className="flex items-center gap-3 text-xs font-semibold">
+            <Link to="/student/quizzes" className="text-indigo-700 hover:underline">
+              Online Quizzes ({bulletinQuizzes.length})
+            </Link>
+            <span className="text-slate-300">|</span>
             <Link to="/student/assignments" className="text-[#0b5394] hover:underline">
               View All Coursework
             </Link>
           </div>
         </div>
 
-        {/* Dynamic Feed: Shows only when teachers have posted assignments or experiments */}
-        {pendingWork.length === 0 ? (
+        {/* Dynamic Feed: Shows teacher-posted quizzes, assignments, and experiments */}
+        {pendingWork.length === 0 && bulletinQuizzes.length === 0 ? (
           <div className="p-8 text-center space-y-2">
             <FolderOpen className="w-8 h-8 text-slate-300 mx-auto" />
             <p className="text-xs font-bold text-slate-700">No Teacher Notices or Coursework Posted Yet</p>
             <p className="text-[11px] text-slate-500 max-w-md mx-auto">
-              When faculty members publish assignments, experiments, or study materials for your enrolled class, they will appear here on your bulletin board.
+              When faculty members publish assignments, experiments, quizzes, or study materials for your enrolled class, they will appear here on your bulletin board.
             </p>
           </div>
         ) : (
           <div className="divide-y divide-slate-200">
+            {bulletinQuizzes.map((qz) => (
+              <div key={`quiz-${qz.id}`} className="p-4 space-y-2 bg-indigo-50/20">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-7 h-7 rounded-full bg-indigo-100 border border-indigo-200 flex items-center justify-center text-indigo-700 font-bold text-xs shrink-0">
+                    {qz.teacher_name?.charAt(0) || 'F'}
+                  </div>
+                  <div>
+                    <p className="text-xs font-bold text-slate-800">
+                      {qz.teacher_name || 'Faculty Instructor'}{' '}
+                      <span className="font-normal text-slate-600">published an Online Quiz / Test</span>
+                    </p>
+                  </div>
+                </div>
+
+                <div className="bg-white border border-indigo-200/80 rounded p-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="px-1.5 py-0.5 bg-indigo-700 text-white rounded text-[10px] font-bold uppercase">
+                      QUIZ
+                    </span>
+                    <div>
+                      <span className="text-xs font-bold text-slate-800 block">
+                        {qz.title}
+                      </span>
+                      <span className="text-[10px] text-slate-500">
+                        Subject: {qz.subject_name} &bull; {qz.duration_minutes} Mins &bull; Max Marks: {qz.total_marks}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {qz.has_attempted ? (
+                      <Link
+                        to="/student/results"
+                        className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded"
+                      >
+                        Completed ({qz.my_score}/{qz.total_marks})
+                      </Link>
+                    ) : qz.is_expired ? (
+                      <Link
+                        to="/student/quizzes"
+                        className="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-1 rounded"
+                      >
+                        Deadline Passed
+                      </Link>
+                    ) : (
+                      <Link
+                        to={`/student/quizzes/attempt/${qz.id}`}
+                        className="text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 px-3 py-1.5 rounded shadow-xs"
+                      >
+                        Start Quiz &rarr;
+                      </Link>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between text-[10px] text-slate-400 font-medium">
+                  <span>Deadline: {new Date(qz.deadline).toLocaleString()}</span>
+                  <span>{qz.created_at || 'Posted recently'}</span>
+                </div>
+              </div>
+            ))}
             {pendingWork.map((item) => (
               <div key={item.id} className="p-4 space-y-2.5">
 

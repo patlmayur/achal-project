@@ -49,16 +49,15 @@ const Sidebar = () => {
   // Specific student links exactly matching Screenshot 1
   const studentMenuItems = [
     { name: 'DASHBOARD', path: '/student/dashboard', icon: LayoutDashboard },
+    { name: 'ONLINE QUIZZES', path: '/student/quizzes', icon: HelpCircle },
+    { name: 'ASSIGNMENTS', path: '/student/assignments', icon: FileSpreadsheet },
+    { name: 'PRACTICAL LABS', path: '/student/experiments', icon: FlaskConical },
+    { name: 'RESULTS', path: '/student/results', icon: Award },
     { name: 'PROFILE', path: '/student/profile', icon: User },
-    { name: 'SYLLABUS', path: '/student/dashboard#syllabus', icon: BookOpen },
-    { name: 'CALENDAR', path: '/student/dashboard#calendar', icon: Calendar },
-    { name: 'TIME TABLE', path: '/student/dashboard#timetable', icon: Clock },
-    { name: 'LIBRARY (0 Issued)', path: '/student/dashboard#library', icon: BarChart2 },
     { name: 'FEES DETAILS', path: '/student/fees', icon: FileText, customSymbol: '₹' },
-    { name: 'LEAVE DETAILS', path: '/student/dashboard#leave', icon: FileText },
-    { name: 'HOSTEL', path: '/student/dashboard#hostel', icon: Building },
-    { name: 'CONTACT MENTOR', path: '/student/profile#mentor', icon: Users },
-    { name: 'BLOGS', path: '/student/dashboard#blogs', icon: MessageSquare },
+    { name: 'SYLLABUS', path: '/student/dashboard#syllabus', icon: BookOpen },
+    { name: 'TIME TABLE', path: '/student/dashboard#timetable', icon: Clock },
+    { name: 'CALENDAR', path: '/student/dashboard#calendar', icon: Calendar },
   ];
 
   // Teacher navigation

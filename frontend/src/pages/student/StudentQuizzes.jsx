@@ -89,6 +89,12 @@ const StudentQuizzes = () => {
                       <Clock className="w-3.5 h-3.5 text-slate-400" />
                       <span>Duration: <strong>{q.duration_minutes} Minutes</strong></span>
                     </p>
+                    {q.start_time && (
+                      <p className="flex items-center gap-1.5">
+                        <Calendar className="w-3.5 h-3.5 text-emerald-500" />
+                        <span>Opens: <strong>{new Date(q.start_time).toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</strong></span>
+                      </p>
+                    )}
                     <p className="flex items-center gap-1.5">
                       <Calendar className="w-3.5 h-3.5 text-slate-400" />
                       <span>Deadline: <strong>{new Date(q.deadline).toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</strong></span>
@@ -97,7 +103,12 @@ const StudentQuizzes = () => {
                 </div>
 
                 <div className="mt-5 pt-4 border-t border-slate-100">
-                  {q.deadline && new Date(q.deadline) < new Date() ? (
+                  {q.start_time && new Date(q.start_time) > new Date() ? (
+                    <div className="w-full py-2.5 bg-amber-50 border border-amber-200 text-amber-800 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-not-allowed">
+                      <Clock className="w-4 h-4 text-amber-600" />
+                      Opens at {new Date(q.start_time).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                    </div>
+                  ) : q.deadline && new Date(q.deadline) < new Date() ? (
                     <div className="w-full py-2.5 bg-slate-100 text-slate-500 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-not-allowed">
                       <AlertCircle className="w-4 h-4 text-rose-500" />
                       Deadline Passed — Submissions Closed

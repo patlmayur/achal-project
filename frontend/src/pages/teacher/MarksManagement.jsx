@@ -418,9 +418,32 @@ const MarksManagement = () => {
                             ))}
                           </div>
                         ) : category === 'quiz' ? (
-                          <span className="text-slate-400 text-[11px]">
-                            {student.has_attempted ? `Submitted Online (${student.percentage}%)` : 'Not Attempted'}
-                          </span>
+                          <div className="space-y-1">
+                            <span className="text-slate-600 font-medium text-[11px] block">
+                              {student.has_attempted ? `Submitted Online (${student.percentage}%)` : 'Not Attempted'}
+                            </span>
+                            {student.has_attempted && (
+                              <div className="flex flex-wrap items-center gap-1">
+                                {student.camera_verified && (
+                                  <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                                    Cam Verified
+                                  </span>
+                                )}
+                                {(student.warning_count || 0) > 0 ? (
+                                  <span
+                                    className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold"
+                                    title={(student.proctoring_logs || []).map((l) => l.label).join(' | ')}
+                                  >
+                                    {student.warning_count} Warning{student.warning_count > 1 ? 's' : ''}
+                                  </span>
+                                ) : (
+                                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-semibold">
+                                    0 Warnings
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
                         ) : (
                           <span className="text-slate-400 text-[11px] italic">No document uploaded</span>
                         )}

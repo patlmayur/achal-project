@@ -57,10 +57,16 @@ def get_student_dashboard():
             'is_low': pct < 75.0
         })
         
-    # 2. Upcoming Quizzes
+    # 2. Upcoming & Published Quizzes for student's class
     now = datetime.now(timezone.utc)
-    all_quizzes = Quiz.query.filter_by(class_id=class_id, is_published=True).all() if class_id else []
+    all_quizzes = (
+        Quiz.query.filter_by(class_id=class_id, is_published=True)
+        .order_by(Quiz.id.desc())
+        .all()
+        if class_id else []
+    )
     upcoming_quizzes = []
+    bulletin_quizzes = []
     for q in all_quizzes:
         attempt = QuizAttempt.query.filter(
             QuizAttempt.quiz_id == q.id,
@@ -70,15 +76,26 @@ def get_student_dashboard():
         dead = q.deadline
         if dead.tzinfo is None:
             dead = dead.replace(tzinfo=timezone.utc)
-        if not attempt and dead > now:
-            upcoming_quizzes.append({
-                'id': q.id,
-                'title': q.title,
-                'subject_name': q.subject.name if q.subject else '',
-                'deadline': dead.isoformat(),
-                'duration_minutes': q.duration_minutes,
-                'total_marks': q.total_marks
-            })
+        is_expired = dead <= now
+        quiz_item = {
+            'id': q.id,
+            'title': q.title,
+            'description': q.description,
+            'subject_name': q.subject.name if q.subject else '',
+            'teacher_name': q.teacher.user.full_name if q.teacher and q.teacher.user else 'Faculty Instructor',
+            'deadline': dead.isoformat(),
+            'start_time': q.start_time.replace(tzinfo=timezone.utc).isoformat() if q.start_time and q.start_time.tzinfo is None else (q.start_time.isoformat() if q.start_time else None),
+            'duration_minutes': q.duration_minutes,
+            'total_marks': q.total_marks,
+            'question_count': len(q.questions),
+            'has_attempted': attempt is not None,
+            'my_score': attempt.score if attempt else None,
+            'is_expired': is_expired,
+            'created_at': q.created_at.strftime('%b %d, %Y %I:%M %p') if q.created_at else ''
+        }
+        bulletin_quizzes.append(quiz_item)
+        if not attempt and not is_expired:
+            upcoming_quizzes.append(quiz_item)
             
     # 3. Active Assignments and Experiments
     assignments = Assignment.query.filter_by(class_id=class_id, is_published=True, is_archived=False).all() if class_id else []
@@ -96,6 +113,7 @@ def get_student_dashboard():
             'teacher_name': a.teacher.user.full_name if a.teacher and a.teacher.user else 'Faculty Instructor',
             'attachments': [att.to_dict() for att in a.attachments],
             'created_at': a.created_at.strftime('%b %d, %Y %I:%M %p') if a.created_at else '',
+            'submission_start': a.submission_start.replace(tzinfo=timezone.utc).isoformat() if a.submission_start and a.submission_start.tzinfo is None else (a.submission_start.isoformat() if a.submission_start else None),
             'due_date': a.due_date.isoformat(),
             'max_marks': a.max_marks,
             'status': status,
@@ -133,6 +151,7 @@ def get_student_dashboard():
             'by_subject': subject_attendance_list
         },
         'upcoming_quizzes': upcoming_quizzes[:5],
+        'bulletin_quizzes': bulletin_quizzes[:6],
         'pending_work': pending_work[:6],
         'recent_results': results_data,
         'performance_trends': performance_trends,

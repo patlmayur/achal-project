@@ -24,6 +24,7 @@ class User(db.Model):
     role = db.Column(db.Enum('admin', 'teacher', 'student', name='user_roles'), nullable=False)
     full_name = db.Column(db.String(150), nullable=False)
     is_active = db.Column(db.Boolean, default=True)
+    is_email_verified = db.Column(db.Boolean, default=True)
     created_at = db.Column(db.DateTime, default=get_utc_now)
     updated_at = db.Column(db.DateTime, default=get_utc_now, onupdate=get_utc_now)
     
@@ -45,7 +46,8 @@ class User(db.Model):
             'role': self.role,
             'full_name': self.full_name,
             'is_active': self.is_active,
-            'created_at': self.created_at.isoformat() if self.created_at else None
+            'is_email_verified': True if self.is_email_verified is None else bool(self.is_email_verified),
+            'created_at': format_iso_utc(self.created_at)
         }
         if self.role == 'student' and self.student_profile:
             data['student_profile'] = self.student_profile.to_dict()
@@ -443,6 +445,8 @@ class Quiz(db.Model):
             'show_answers': self.show_answers,
             'question_count': len(self.questions),
             'attempt_count': sum(1 for a in self.attempts if a.status in ('submitted', 'graded')),
+            'total_warnings': sum((a.warning_count or 0) for a in self.attempts if a.status in ('in_progress', 'submitted', 'graded')),
+            'flagged_attempts_count': sum(1 for a in self.attempts if (a.warning_count or 0) > 0),
             'created_at': format_iso_utc(self.created_at)
         }
         if include_questions:
@@ -507,10 +511,23 @@ class QuizAttempt(db.Model):
     total_marks = db.Column(db.Integer, default=0)
     status = db.Column(db.String(20), default='submitted') # in_progress, submitted, graded
     feedback = db.Column(db.Text, nullable=True)
+    camera_verified = db.Column(db.Boolean, default=False)
+    warning_count = db.Column(db.Integer, default=0)
+    proctoring_logs = db.Column(db.Text, nullable=True)
     
     answers = db.relationship('QuizAnswer', backref='attempt', cascade='all, delete-orphan')
     student = db.relationship('StudentProfile')
     
+    def get_proctoring_logs_list(self):
+        if not self.proctoring_logs:
+            return []
+        try:
+            import json
+            parsed = json.loads(self.proctoring_logs)
+            return parsed if isinstance(parsed, list) else []
+        except Exception:
+            return []
+
     def to_dict(self, include_answers=False):
         data = {
             'id': self.id,
@@ -519,6 +536,7 @@ class QuizAttempt(db.Model):
             'subject_name': self.quiz.subject.name if self.quiz and self.quiz.subject else None,
             'student_id': self.student_id,
             'student_name': self.student.user.full_name if self.student and self.student.user else None,
+            'student_photo': self.student.photo_url if self.student else None,
             'roll_number': self.student.roll_number if self.student else None,
             'start_time': format_iso_utc(self.start_time),
             'submit_time': format_iso_utc(self.submit_time),
@@ -526,7 +544,10 @@ class QuizAttempt(db.Model):
             'total_marks': self.total_marks,
             'percentage': round((self.score / self.total_marks * 100), 1) if self.total_marks > 0 else 0,
             'status': self.status,
-            'feedback': self.feedback
+            'feedback': self.feedback,
+            'camera_verified': bool(self.camera_verified),
+            'warning_count': int(self.warning_count or 0),
+            'proctoring_logs': self.get_proctoring_logs_list()
         }
         if include_answers:
             data['answers'] = [ans.to_dict() for ans in self.answers]
@@ -573,6 +594,7 @@ class Assignment(db.Model):
     teacher_id = db.Column(db.Integer, db.ForeignKey('teacher_profiles.id', ondelete='CASCADE'), nullable=False)
     type = db.Column(db.Enum('assignment', 'experiment', name='work_types'), default='assignment')
     max_marks = db.Column(db.Integer, default=25)
+    submission_start = db.Column(db.DateTime, nullable=True)
     due_date = db.Column(db.DateTime, nullable=False)
     is_published = db.Column(db.Boolean, default=True)
     is_archived = db.Column(db.Boolean, default=False)
@@ -604,6 +626,7 @@ class Assignment(db.Model):
             'teacher_name': self.teacher.user.full_name if self.teacher and self.teacher.user else None,
             'type': self.type,
             'max_marks': self.max_marks,
+            'submission_start': format_iso_utc(self.submission_start),
             'due_date': format_iso_utc(self.due_date),
             'is_published': self.is_published,
             'is_archived': self.is_archived,
@@ -612,7 +635,7 @@ class Assignment(db.Model):
             'show_remark_to_student': show_remark,
             'attachments': [att.to_dict() for att in self.attachments],
             'submission_count': len(self.submissions),
-            'created_at': self.created_at.isoformat() if self.created_at else None
+            'created_at': format_iso_utc(self.created_at)
         }
         if student_id:
             sub = next((s for s in self.submissions if s.student_id == student_id), None)
@@ -854,4 +877,17 @@ class FeeStructure(db.Model):
             'is_active': self.is_active,
             'created_at': self.created_at.isoformat() if self.created_at else None
         }
+
+
+class EmailOTP(db.Model):
+    __tablename__ = 'email_otps'
+
+    id = db.Column(db.Integer, primary_key=True)
+    email = db.Column(db.String(120), nullable=False, index=True)
+    otp_hash = db.Column(db.String(255), nullable=False)
+    purpose = db.Column(db.String(30), default='register')  # register, login, reset
+    expires_at = db.Column(db.DateTime, nullable=False)
+    attempts = db.Column(db.Integer, default=0)
+    is_used = db.Column(db.Boolean, default=False)
+    created_at = db.Column(db.DateTime, default=get_utc_now)
 

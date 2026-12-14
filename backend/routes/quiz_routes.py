@@ -93,6 +93,7 @@ def create_quiz():
     subject_id = data.get('subject_id')
     class_id = data.get('class_id')
     duration = data.get('duration_minutes', 30)
+    start_time_str = data.get('start_time')
     deadline_str = data.get('deadline')
     questions = data.get('questions', [])
     
@@ -103,6 +104,15 @@ def create_quiz():
         deadline = datetime.fromisoformat(deadline_str.replace('Z', '+00:00'))
     except Exception:
         return jsonify({'error': 'Invalid ISO deadline format'}), 400
+
+    start_time = None
+    if start_time_str and str(start_time_str).strip():
+        try:
+            start_time = datetime.fromisoformat(str(start_time_str).replace('Z', '+00:00'))
+        except Exception:
+            return jsonify({'error': 'Invalid ISO start time format'}), 400
+        if start_time >= deadline:
+            return jsonify({'error': 'Quiz start date/time must be earlier than the deadline'}), 400
         
     total_marks = sum(int(q.get('marks', 1)) for q in questions)
     
@@ -114,6 +124,7 @@ def create_quiz():
         teacher_id=teacher.id,
         duration_minutes=duration,
         total_marks=total_marks,
+        start_time=start_time,
         deadline=deadline,
         is_published=data.get('is_published', True),
         show_answers=data.get('show_answers', True)
@@ -189,12 +200,49 @@ def update_quiz(quiz_id):
             quiz.deadline = datetime.fromisoformat(str(data['deadline']).replace('Z', '+00:00'))
         except Exception:
             return jsonify({'error': 'Invalid ISO deadline format'}), 400
+    if 'start_time' in data:
+        raw_st = data['start_time']
+        if raw_st is None or str(raw_st).strip() == '':
+            quiz.start_time = None
+        else:
+            try:
+                parsed_st = datetime.fromisoformat(str(raw_st).replace('Z', '+00:00'))
+                dead_cmp = quiz.deadline
+                if dead_cmp and dead_cmp.tzinfo is None:
+                    dead_cmp = dead_cmp.replace(tzinfo=timezone.utc)
+                if parsed_st.tzinfo is None:
+                    parsed_st = parsed_st.replace(tzinfo=timezone.utc)
+                if dead_cmp and parsed_st >= dead_cmp:
+                    return jsonify({'error': 'Quiz start date/time must be earlier than the deadline'}), 400
+                quiz.start_time = parsed_st
+            except Exception:
+                return jsonify({'error': 'Invalid ISO start time format'}), 400
     if 'is_published' in data:
         quiz.is_published = bool(data['is_published'])
 
     db.session.commit()
     log_audit(user_id, 'UPDATE_QUIZ', 'quiz', quiz.id, f"Updated quiz #{quiz.id}: deadline={quiz.deadline}")
     return jsonify({'message': 'Quiz updated successfully', 'quiz': quiz.to_dict(include_questions=False)}), 200
+
+
+@quiz_bp.route('/<int:quiz_id>', methods=['DELETE'])
+@role_required('teacher', 'admin')
+def delete_quiz(quiz_id):
+    """Allow teacher or admin to delete a posted quiz and its attempts."""
+    user_id = int(get_jwt_identity())
+    user = User.query.get(user_id)
+    quiz = Quiz.query.get_or_404(quiz_id)
+
+    if user.role == 'teacher':
+        teacher = TeacherProfile.query.filter_by(user_id=user_id).first()
+        if not teacher or quiz.teacher_id != teacher.id:
+            return jsonify({'error': 'You can only delete quizzes created by your account'}), 403
+
+    title = quiz.title
+    db.session.delete(quiz)
+    db.session.commit()
+    log_audit(user_id, 'DELETE_QUIZ', 'quiz', quiz_id, f"Deleted quiz '{title}' (#{quiz_id})")
+    return jsonify({'message': 'Quiz deleted successfully'}), 200
 
 
 @quiz_bp.route('/<int:quiz_id>/start', methods=['POST'])
@@ -214,11 +262,24 @@ def start_quiz_attempt(quiz_id):
         return jsonify({'error': 'You have already submitted this quiz'}), 400
 
     now = datetime.now(timezone.utc)
+    if quiz.start_time:
+        q_start = quiz.start_time
+        if q_start.tzinfo is None:
+            q_start = q_start.replace(tzinfo=timezone.utc)
+        if now < q_start:
+            return jsonify({'error': f"Quiz opens on {q_start.strftime('%Y-%m-%d %H:%M UTC')}"}), 400
+
     quiz_deadline = quiz.deadline
     if quiz_deadline.tzinfo is None:
         quiz_deadline = quiz_deadline.replace(tzinfo=timezone.utc)
 
+    data = request.get_json(silent=True) or {}
+    camera_verified = bool(data.get('camera_verified', False))
+
     if existing and existing.status == 'in_progress':
+        if camera_verified and not existing.camera_verified:
+            existing.camera_verified = True
+            db.session.commit()
         start_dt = existing.start_time
         if start_dt.tzinfo is None:
             start_dt = start_dt.replace(tzinfo=timezone.utc)
@@ -234,11 +295,78 @@ def start_quiz_attempt(quiz_id):
         student_id=student.id,
         start_time=now,
         total_marks=quiz.total_marks,
-        status='in_progress'
+        status='in_progress',
+        camera_verified=camera_verified
     )
     db.session.add(attempt)
     db.session.commit()
     return jsonify({'attempt': attempt.to_dict(), 'remaining_seconds': quiz.duration_minutes * 60}), 201
+
+
+@quiz_bp.route('/<int:quiz_id>/proctoring-event', methods=['POST'])
+@role_required('student')
+def record_proctoring_event(quiz_id):
+    """Record live biometric camera / movement / action proctoring warnings during an active quiz."""
+    import json
+
+    user_id = int(get_jwt_identity())
+    student = StudentProfile.query.filter_by(user_id=user_id).first()
+    if not student:
+        return jsonify({'error': 'Student profile not found'}), 404
+
+    quiz = Quiz.query.get_or_404(quiz_id)
+    if quiz.class_id != student.class_id:
+        return jsonify({'error': 'This quiz is not assigned to your class'}), 403
+
+    attempt = QuizAttempt.query.filter_by(quiz_id=quiz.id, student_id=student.id).first()
+    if not attempt:
+        attempt = QuizAttempt(
+            quiz_id=quiz.id,
+            student_id=student.id,
+            start_time=get_utc_now(),
+            total_marks=quiz.total_marks,
+            status='in_progress'
+        )
+        db.session.add(attempt)
+        db.session.flush()
+
+    data = request.get_json() or {}
+    event_type = (data.get('event_type') or 'warning').strip()[:60]
+    label = (data.get('label') or 'Proctoring warning detected').strip()[:200]
+    severity = (data.get('severity') or 'warning').strip().lower()
+    if severity not in ('info', 'warning', 'critical'):
+        severity = 'warning'
+
+    if data.get('camera_verified') is True:
+        attempt.camera_verified = True
+
+    logs = attempt.get_proctoring_logs_list()
+    entry = {
+        'event_type': event_type,
+        'label': label,
+        'severity': severity,
+        'details': (data.get('details') or '')[:250],
+        'timestamp': get_utc_now().isoformat()
+    }
+    logs.append(entry)
+    attempt.proctoring_logs = json.dumps(logs[-100:])
+
+    if severity in ('warning', 'critical'):
+        attempt.warning_count = int(attempt.warning_count or 0) + 1
+        log_audit(
+            user_id,
+            'QUIZ_PROCTORING_WARNING',
+            'quiz_attempt',
+            attempt.id,
+            f"Quiz #{quiz.id} warning ({event_type}): {label}"
+        )
+
+    db.session.commit()
+    return jsonify({
+        'warning_count': int(attempt.warning_count or 0),
+        'camera_verified': bool(attempt.camera_verified),
+        'proctoring_logs': logs[-100:]
+    }), 200
 
 
 @quiz_bp.route('/<int:quiz_id>/submit', methods=['POST'])
@@ -258,6 +386,13 @@ def submit_quiz(quiz_id):
         
     # Check deadline (honor active in_progress attempts started before deadline + 2 min grace)
     now = datetime.now(timezone.utc)
+    if quiz.start_time:
+        q_start = quiz.start_time
+        if q_start.tzinfo is None:
+            q_start = q_start.replace(tzinfo=timezone.utc)
+        if now < q_start:
+            return jsonify({'error': f"Quiz opens on {q_start.strftime('%Y-%m-%d %H:%M UTC')}"}), 400
+
     quiz_deadline = quiz.deadline
     if quiz_deadline.tzinfo is None:
         quiz_deadline = quiz_deadline.replace(tzinfo=timezone.utc)
@@ -323,6 +458,19 @@ def submit_quiz(quiz_id):
         db.session.add(q_ans)
         
     attempt.score = total_score
+
+    # Merge any final proctoring summary sent on submit
+    proctoring_summary = data.get('proctoring_summary') or {}
+    if proctoring_summary.get('camera_verified'):
+        attempt.camera_verified = True
+    extra_warnings = int(proctoring_summary.get('warning_count') or 0)
+    if extra_warnings > int(attempt.warning_count or 0):
+        attempt.warning_count = extra_warnings
+    client_logs = proctoring_summary.get('proctoring_logs')
+    if isinstance(client_logs, list) and not attempt.proctoring_logs and len(client_logs) > 0:
+        import json
+        attempt.proctoring_logs = json.dumps(client_logs[-100:])
+
     db.session.commit()
     log_audit(user_id, 'SUBMIT_QUIZ', 'quiz_attempt', attempt.id, f"Scored {total_score}/{quiz.total_marks} on Quiz #{quiz.id}")
     
@@ -372,7 +520,9 @@ def get_quiz_analytics(quiz_id):
             dist['76-100%'] += 1
             
     distribution_list = [{'range': k, 'count': v} for k, v in dist.items()]
-    
+    total_warnings = sum(int(a.warning_count or 0) for a in attempts)
+    flagged_attempts_count = sum(1 for a in attempts if int(a.warning_count or 0) > 0)
+
     return jsonify({
         'quiz': quiz.to_dict(include_questions=False),
         'total_attempts': len(attempts),
@@ -381,6 +531,8 @@ def get_quiz_analytics(quiz_id):
         'highest_score': highest,
         'lowest_score': lowest,
         'average_score': average,
+        'total_warnings': total_warnings,
+        'flagged_attempts_count': flagged_attempts_count,
         'distribution': distribution_list,
         'attempts': [a.to_dict(include_answers=False) for a in attempts]
     }), 200
@@ -436,7 +588,10 @@ def get_quiz_class_marks(quiz_id):
             'status': attempt.status if attempt else 'not_attempted',
             'feedback': attempt.feedback if attempt else None,
             'submit_time': attempt.submit_time.isoformat() if attempt and attempt.submit_time else None,
-            'attempt_id': attempt.id if attempt else None
+            'attempt_id': attempt.id if attempt else None,
+            'camera_verified': bool(attempt.camera_verified) if attempt else False,
+            'warning_count': int(attempt.warning_count or 0) if attempt else 0,
+            'proctoring_logs': attempt.get_proctoring_logs_list() if attempt else []
         })
         
     result.sort(key=lambda x: x['roll_number'])

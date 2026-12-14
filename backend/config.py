@@ -25,6 +25,13 @@ class Config:
     
     # Check if custom DB URI provided, else construct MySQL or fallback
     SQLALCHEMY_TRACK_MODIFICATIONS = False
+
+    # SMTP Email Configuration for OTP Verification
+    SMTP_HOST = os.getenv('SMTP_HOST', '')
+    SMTP_PORT = int(os.getenv('SMTP_PORT', '587'))
+    SMTP_USER = os.getenv('SMTP_USER', '')
+    SMTP_PASSWORD = os.getenv('SMTP_PASSWORD', '')
+    SMTP_FROM = os.getenv('SMTP_FROM', os.getenv('SMTP_USER', 'noreply@mayurdemoclg.edu.in'))
     
     @classmethod
     def get_database_uri(cls):

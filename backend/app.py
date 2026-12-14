@@ -31,7 +31,22 @@ def create_app():
                     db.session.execute(text('ALTER TABLE assignments ADD COLUMN show_marks_to_student BOOLEAN DEFAULT 1'))
                 if 'show_remark_to_student' not in cols:
                     db.session.execute(text('ALTER TABLE assignments ADD COLUMN show_remark_to_student BOOLEAN DEFAULT 1'))
-                db.session.commit()
+                if 'submission_start' not in cols:
+                    db.session.execute(text('ALTER TABLE assignments ADD COLUMN submission_start DATETIME'))
+            if 'users' in inspector.get_table_names():
+                u_cols = {c['name'] for c in inspector.get_columns('users')}
+                if 'is_email_verified' not in u_cols:
+                    db.session.execute(text('ALTER TABLE users ADD COLUMN is_email_verified BOOLEAN DEFAULT 1'))
+            if 'quiz_attempts' in inspector.get_table_names():
+                qa_cols = {c['name'] for c in inspector.get_columns('quiz_attempts')}
+                if 'camera_verified' not in qa_cols:
+                    db.session.execute(text('ALTER TABLE quiz_attempts ADD COLUMN camera_verified BOOLEAN DEFAULT 0'))
+                if 'warning_count' not in qa_cols:
+                    db.session.execute(text('ALTER TABLE quiz_attempts ADD COLUMN warning_count INTEGER DEFAULT 0'))
+                if 'proctoring_logs' not in qa_cols:
+                    db.session.execute(text('ALTER TABLE quiz_attempts ADD COLUMN proctoring_logs TEXT'))
+            db.create_all()
+            db.session.commit()
         except Exception as exc:
             db.session.rollback()
             print(f"[Schema Check Notice] {exc}")

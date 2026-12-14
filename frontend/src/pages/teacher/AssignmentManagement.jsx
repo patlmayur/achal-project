@@ -41,6 +41,7 @@ const AssignmentManagement = () => {
   const [selectedClassId, setSelectedClassId] = useState('');
   const [selectedSubjectId, setSelectedSubjectId] = useState('');
   const [maxMarks, setMaxMarks] = useState(25);
+  const [submissionStart, setSubmissionStart] = useState('');
   const [dueDate, setDueDate] = useState('');
   const [uploadedFiles, setUploadedFiles] = useState([]);
   const [formError, setFormError] = useState('');
@@ -53,9 +54,18 @@ const AssignmentManagement = () => {
   const [editDescription, setEditDescription] = useState('');
   const [editInstructions, setEditInstructions] = useState('');
   const [editMaxMarks, setEditMaxMarks] = useState(25);
+  const [editSubmissionStart, setEditSubmissionStart] = useState('');
   const [editDueDate, setEditDueDate] = useState('');
   const [isEditSaving, setIsEditSaving] = useState(false);
   const [editError, setEditError] = useState('');
+
+  const toLocalDateTimeInput = (isoStr) => {
+    if (!isoStr) return '';
+    const d = new Date(isoStr);
+    if (isNaN(d.getTime())) return '';
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
 
   // Submissions Evaluation Modal
   const [selectedAssignment, setSelectedAssignment] = useState(null);
@@ -98,7 +108,12 @@ const AssignmentManagement = () => {
     setFormError('');
 
     if (!title || !selectedClassId || !selectedSubjectId || !dueDate) {
-      setFormError('Please fill in title, class, subject, and due date.');
+      setFormError('Please fill in title, class, subject, and deadline date & time.');
+      return;
+    }
+
+    if (submissionStart && new Date(submissionStart) >= new Date(dueDate)) {
+      setFormError('Submission Start Date & Time must be earlier than the Deadline Date & Time.');
       return;
     }
 
@@ -111,6 +126,9 @@ const AssignmentManagement = () => {
     formData.append('class_id', selectedClassId);
     formData.append('subject_id', selectedSubjectId);
     formData.append('max_marks', maxMarks);
+    if (submissionStart) {
+      formData.append('submission_start', new Date(submissionStart).toISOString());
+    }
     formData.append('due_date', new Date(dueDate).toISOString());
 
     uploadedFiles.forEach((file) => {
@@ -127,6 +145,8 @@ const AssignmentManagement = () => {
       setTitle('');
       setDescription('');
       setInstructions('');
+      setSubmissionStart('');
+      setDueDate('');
       setUploadedFiles([]);
     } catch (err) {
       setFormError(err.response?.data?.error || 'Failed to create coursework');
@@ -141,7 +161,8 @@ const AssignmentManagement = () => {
     setEditDescription(assignment.description || '');
     setEditInstructions(assignment.instructions || '');
     setEditMaxMarks(assignment.max_marks || 25);
-    setEditDueDate(assignment.due_date ? new Date(assignment.due_date).toISOString().slice(0, 16) : '');
+    setEditSubmissionStart(toLocalDateTimeInput(assignment.submission_start));
+    setEditDueDate(toLocalDateTimeInput(assignment.due_date));
     setEditError('');
     setIsEditOpen(true);
   };
@@ -149,8 +170,12 @@ const AssignmentManagement = () => {
   const handleSaveEdit = async (e) => {
     e.preventDefault();
     setEditError('');
-    if (!editTitle || !editMaxMarks) {
-      setEditError('Title and Maximum Marks are required.');
+    if (!editTitle || !editMaxMarks || !editDueDate) {
+      setEditError('Title, Maximum Marks, and Deadline are required.');
+      return;
+    }
+    if (editSubmissionStart && new Date(editSubmissionStart) >= new Date(editDueDate)) {
+      setEditError('Submission Start Date & Time must be earlier than Deadline Date & Time.');
       return;
     }
 
@@ -161,6 +186,7 @@ const AssignmentManagement = () => {
         description: editDescription,
         instructions: editInstructions,
         max_marks: parseInt(editMaxMarks),
+        submission_start: editSubmissionStart ? new Date(editSubmissionStart).toISOString() : '',
         due_date: editDueDate ? new Date(editDueDate).toISOString() : undefined
       });
       setIsEditOpen(false);
@@ -173,7 +199,7 @@ const AssignmentManagement = () => {
   };
 
   const handleDeleteAssignment = async (assignmentId) => {
-    if (!window.confirm('Are you sure you want to delete this coursework and all student submissions?')) {
+    if (!window.confirm('Are you sure you want to delete this posted coursework, its materials, and all student submissions?')) {
       return;
     }
     try {
@@ -182,6 +208,18 @@ const AssignmentManagement = () => {
       fetchAssignments();
     } catch (err) {
       alert(err.response?.data?.error || 'Failed to delete coursework');
+    }
+  };
+
+  const handleDeleteMaterial = async (attId, attName) => {
+    if (!window.confirm(`Delete posted material "${attName}"?`)) {
+      return;
+    }
+    try {
+      await api.delete(`/assignments/attachments/${attId}`);
+      fetchAssignments();
+    } catch (err) {
+      alert(err.response?.data?.error || 'Failed to delete posted material');
     }
   };
 
@@ -214,8 +252,8 @@ const AssignmentManagement = () => {
             <button
               onClick={() => setWorkType('assignment')}
               className={`px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 ${workType === 'assignment'
-                  ? 'bg-white text-indigo-700 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-white text-indigo-700 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
                 }`}
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
@@ -224,8 +262,8 @@ const AssignmentManagement = () => {
             <button
               onClick={() => setWorkType('experiment')}
               className={`px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 ${workType === 'experiment'
-                  ? 'bg-white text-purple-700 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-white text-purple-700 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
                 }`}
             >
               <FlaskConical className="w-3.5 h-3.5" />
@@ -296,18 +334,16 @@ const AssignmentManagement = () => {
                   setSelectedClassId(cls.class_id);
                   if (cls.subject_id) setSelectedSubjectId(cls.subject_id);
                 }}
-                className={`px-3.5 py-1.5 rounded-xl font-bold transition border flex items-center gap-1.5 ${
-                  String(filterClassId) === String(cls.class_id)
+                className={`px-3.5 py-1.5 rounded-xl font-bold transition border flex items-center gap-1.5 ${String(filterClassId) === String(cls.class_id)
                     ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
                     : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                }`}
+                  }`}
               >
                 <span
-                  className={`px-1.5 py-0.5 rounded text-[10px] font-black ${
-                    String(filterClassId) === String(cls.class_id)
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-black ${String(filterClassId) === String(cls.class_id)
                       ? 'bg-white/20 text-white'
                       : 'bg-indigo-100 text-indigo-700'
-                  }`}
+                    }`}
                 >
                   {cls.year_code}
                 </span>
@@ -360,9 +396,17 @@ const AssignmentManagement = () => {
                         type="button"
                         onClick={() => handleOpenEditModal(item)}
                         className="p-1 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-md transition"
-                        title="Edit Marks & Details (Teacher Defined)"
+                        title="Edit Marks, Submission Window & Deadline"
                       >
                         <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteAssignment(item.id)}
+                        className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-md transition"
+                        title="Delete Posted Coursework & Materials"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   </div>
@@ -374,7 +418,7 @@ const AssignmentManagement = () => {
                     {item.description || 'No description provided.'}
                   </p>
 
-                  {/* Attachments preview with View and Download */}
+                  {/* Attachments preview with View, Download, and Delete Material */}
                   {item.attachments?.length > 0 && (
                     <div className="mt-3 flex flex-wrap gap-1.5">
                       {item.attachments.map((att) => (
@@ -383,7 +427,7 @@ const AssignmentManagement = () => {
                           className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold border border-slate-200/80 shadow-2xs"
                         >
                           <FileText className="w-3.5 h-3.5 text-indigo-600" />
-                          <span className="truncate max-w-[120px]" title={att.original_name}>{att.original_name}</span>
+                          <span className="truncate max-w-[110px]" title={att.original_name}>{att.original_name}</span>
                           <div className="flex items-center gap-1 border-l border-slate-200 pl-1 ml-0.5">
                             <button
                               type="button"
@@ -401,6 +445,14 @@ const AssignmentManagement = () => {
                             >
                               <Download className="w-3.5 h-3.5 text-slate-500" />
                             </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteMaterial(att.id, att.original_name)}
+                              className="p-1 hover:text-rose-600 hover:bg-white rounded transition"
+                              title="Delete Posted Material"
+                            >
+                              <Trash2 className="w-3.5 h-3.5 text-rose-500" />
+                            </button>
                           </div>
                         </div>
                       ))}
@@ -409,12 +461,20 @@ const AssignmentManagement = () => {
                 </div>
 
                 <div className="mt-5 pt-4 border-t border-slate-100 space-y-3">
-                  <div className="flex items-center justify-between text-xs text-slate-500">
-                    <span className="flex items-center gap-1 font-medium">
-                      <Clock className="w-3.5 h-3.5 text-slate-400" />
-                      Due {new Date(item.due_date).toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                    </span>
-                    <span className="font-bold text-indigo-600">
+                  <div className="flex items-center justify-between text-xs text-slate-500 gap-2">
+                    <div className="space-y-0.5">
+                      {item.submission_start && (
+                        <span className="flex items-center gap-1 text-[11px] text-emerald-700 font-medium">
+                          <Clock className="w-3 h-3 text-emerald-500" />
+                          Opens {new Date(item.submission_start).toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                        </span>
+                      )}
+                      <span className="flex items-center gap-1 font-medium">
+                        <Clock className="w-3.5 h-3.5 text-slate-400" />
+                        Due {new Date(item.due_date).toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                    </div>
+                    <span className="font-bold text-indigo-600 shrink-0">
                       {item.submission_count} Submitted
                     </span>
                   </div>
@@ -492,8 +552,8 @@ const AssignmentManagement = () => {
                       type="button"
                       onClick={() => setMaxMarks(pts)}
                       className={`px-1.5 py-0.5 text-[10px] rounded font-bold transition ${Number(maxMarks) === pts
-                          ? 'bg-indigo-600 text-white'
-                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                         }`}
                     >
                       {pts}m
@@ -517,15 +577,37 @@ const AssignmentManagement = () => {
             </div>
           </div>
 
-          <div>
-            <label className="block font-semibold text-slate-700 mb-1">Due Date & Time</label>
-            <input
-              type="datetime-local"
-              required
-              value={dueDate}
-              onChange={(e) => setDueDate(e.target.value)}
-              className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium focus:ring-2 focus:ring-indigo-500"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Submission Open Date &amp; Time <span className="text-slate-400 font-normal">(Optional)</span>
+              </label>
+              <input
+                type="datetime-local"
+                value={submissionStart}
+                onChange={(e) => setSubmissionStart(e.target.value)}
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium focus:ring-2 focus:ring-indigo-500"
+              />
+              <p className="text-[10px] text-slate-400 mt-1">
+                Leave empty to open immediately, or set exact date &amp; time.
+              </p>
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Submission Deadline Date &amp; Time <span className="text-indigo-600 font-normal">(Teacher Decided) *</span>
+              </label>
+              <input
+                type="datetime-local"
+                required
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium focus:ring-2 focus:ring-indigo-500"
+              />
+              <p className="text-[10px] text-slate-400 mt-1">
+                Teacher chooses the exact submission closing date &amp; time.
+              </p>
+            </div>
           </div>
 
           <div>
@@ -630,8 +712,8 @@ const AssignmentManagement = () => {
                     type="button"
                     onClick={() => setEditMaxMarks(pts)}
                     className={`px-1.5 py-0.5 text-[10px] rounded font-bold transition ${Number(editMaxMarks) === pts
-                        ? 'bg-indigo-600 text-white'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                       }`}
                   >
                     {pts}m
@@ -654,14 +736,26 @@ const AssignmentManagement = () => {
             </p>
           </div>
 
-          <div>
-            <label className="block font-semibold text-slate-700 mb-1">Due Date & Time</label>
-            <input
-              type="datetime-local"
-              value={editDueDate}
-              onChange={(e) => setEditDueDate(e.target.value)}
-              className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl font-medium focus:ring-2 focus:ring-indigo-500"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Submission Open Date &amp; Time</label>
+              <input
+                type="datetime-local"
+                value={editSubmissionStart}
+                onChange={(e) => setEditSubmissionStart(e.target.value)}
+                className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl font-medium focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Deadline Date &amp; Time *</label>
+              <input
+                type="datetime-local"
+                required
+                value={editDueDate}
+                onChange={(e) => setEditDueDate(e.target.value)}
+                className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl font-medium focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
           </div>
 
           <div>

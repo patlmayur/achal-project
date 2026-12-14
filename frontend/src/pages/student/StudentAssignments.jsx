@@ -105,13 +105,16 @@ const StudentAssignments = () => {
     }
   };
 
-  const formatDateRange = (dueDateStr, createdAtStr) => {
-    if (!dueDateStr) return 'Continuous Evaluation';
+  const formatDateRange = (dueDateStr, submissionStartStr, createdAtStr) => {
+    if (!dueDateStr) return 'Teacher Evaluated';
     try {
       const due = new Date(dueDateStr);
-      const start = createdAtStr ? new Date(createdAtStr) : new Date(due.getTime() - 7 * 24 * 60 * 60 * 1000);
       const formatOpt = { month: 'short', day: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true };
-      return `${start.toLocaleString('en-US', formatOpt)} - ${due.toLocaleString('en-US', formatOpt)}`;
+      const dueLabel = due.toLocaleString('en-US', formatOpt);
+      const openRef = submissionStartStr || createdAtStr;
+      if (!openRef) return `Due: ${dueLabel}`;
+      const start = new Date(openRef);
+      return `${start.toLocaleString('en-US', formatOpt)} - ${dueLabel}`;
     } catch (e) {
       return dueDateStr;
     }
@@ -127,7 +130,7 @@ const StudentAssignments = () => {
 
   return (
     <div className="space-y-3 font-sans pb-10">
-      
+
       {/* Top Header matching Screenshot 3 */}
       <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
         {/* Blue badge button */}
@@ -222,7 +225,7 @@ const StudentAssignments = () => {
                       {row.title}
                     </td>
                     <td className="py-2 px-4 border-r border-slate-100 text-slate-600 font-mono text-[10px]">
-                      {formatDateRange(row.due_date, row.created_at)}
+                      {formatDateRange(row.due_date, row.submission_start, row.created_at)}
                     </td>
                     <td className="py-2 px-3 border-r border-slate-100 text-slate-600">
                       {row.teacher_name || 'Faculty'}
@@ -230,6 +233,8 @@ const StudentAssignments = () => {
                     <td className="py-2 px-3 text-center font-bold">
                       {isSubmitted ? (
                         <span className="text-[#008000]">Submitted</span>
+                      ) : row.submission_start && new Date(row.submission_start) > new Date() ? (
+                        <span className="text-amber-700">Scheduled</span>
                       ) : (
                         <span className="text-[#cc0000]">Not Submitted</span>
                       )}
@@ -268,9 +273,8 @@ const StudentAssignments = () => {
               <div>
                 <p className="text-slate-500 text-[11px]">Submission Status</p>
                 <p
-                  className={`font-bold ${
-                    selectedItem.my_submission ? 'text-emerald-700' : 'text-rose-700'
-                  }`}
+                  className={`font-bold ${selectedItem.my_submission ? 'text-emerald-700' : 'text-rose-700'
+                    }`}
                 >
                   {selectedItem.my_submission ? 'Submitted' : 'Pending Submission'}
                 </p>
@@ -382,43 +386,52 @@ const StudentAssignments = () => {
                 <UploadCloud className="w-4 h-4 text-blue-700" />
                 {selectedItem.my_submission ? 'Re-upload / Replace Document' : 'Upload Coursework Document'}
               </h4>
-              <p className="text-slate-500 text-[11px] mb-2">
-                Supported formats: <strong>PDF, DOC, DOCX</strong> (Up to 20MB).
-              </p>
-
-              {uploadError && (
-                <div className="mb-3 p-2 bg-rose-50 border border-rose-200 text-rose-700 rounded text-xs flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4 shrink-0" />
-                  <span>{uploadError}</span>
+              {selectedItem.submission_start && new Date(selectedItem.submission_start) > new Date() ? (
+                <div className="p-3 bg-amber-50 border border-amber-200 text-amber-900 rounded-lg text-xs">
+                  Submissions for this coursework will open on{' '}
+                  <strong>{new Date(selectedItem.submission_start).toLocaleString()}</strong> (set by instructor).
                 </div>
+              ) : (
+                <>
+                  <p className="text-slate-500 text-[11px] mb-2">
+                    Supported formats: <strong>PDF, DOC, DOCX</strong> (Up to 20MB).
+                  </p>
+
+                  {uploadError && (
+                    <div className="mb-3 p-2 bg-rose-50 border border-rose-200 text-rose-700 rounded text-xs flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                      <span>{uploadError}</span>
+                    </div>
+                  )}
+
+                  <form onSubmit={handleUploadSubmit} className="space-y-3">
+                    <FileUploader
+                      files={uploadFiles}
+                      setFiles={setUploadFiles}
+                      onFilesSelected={setUploadFiles}
+                      maxSizeMB={20}
+                      allowedExtensions={['.pdf', '.doc', '.docx']}
+                    />
+
+                    <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => setIsSubmitOpen(false)}
+                        className="px-3 py-1.5 border border-slate-300 rounded text-slate-600 hover:bg-slate-100 text-xs"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={isSubmitting || uploadFiles.length === 0}
+                        className="px-4 py-1.5 bg-[#0b5394] hover:bg-blue-800 text-white rounded font-bold text-xs shadow-xs transition disabled:opacity-50"
+                      >
+                        {isSubmitting ? 'Uploading Document...' : 'Submit Assessment'}
+                      </button>
+                    </div>
+                  </form>
+                </>
               )}
-
-              <form onSubmit={handleUploadSubmit} className="space-y-3">
-                <FileUploader
-                  files={uploadFiles}
-                  setFiles={setUploadFiles}
-                  onFilesSelected={setUploadFiles}
-                  maxSizeMB={20}
-                  allowedExtensions={['.pdf', '.doc', '.docx']}
-                />
-
-                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => setIsSubmitOpen(false)}
-                    className="px-3 py-1.5 border border-slate-300 rounded text-slate-600 hover:bg-slate-100 text-xs"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={isSubmitting || uploadFiles.length === 0}
-                    className="px-4 py-1.5 bg-[#0b5394] hover:bg-blue-800 text-white rounded font-bold text-xs shadow-xs transition disabled:opacity-50"
-                  >
-                    {isSubmitting ? 'Uploading Document...' : 'Submit Assessment'}
-                  </button>
-                </div>
-              </form>
             </div>
           </div>
         </Modal>

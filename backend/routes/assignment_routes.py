@@ -256,6 +256,7 @@ def create_assignment():
     description = request.form.get('description', '')
     instructions = request.form.get('instructions', '')
     max_marks = int(request.form.get('max_marks', 25))
+    submission_start_str = request.form.get('submission_start')
     due_date_str = request.form.get('due_date')
     allow_resubmission = request.form.get('allow_resubmission', 'true').lower() == 'true'
     
@@ -266,6 +267,15 @@ def create_assignment():
         due_date = datetime.fromisoformat(due_date_str.replace('Z', '+00:00'))
     except Exception:
         return jsonify({'error': 'Invalid ISO due date format'}), 400
+
+    submission_start = None
+    if submission_start_str and str(submission_start_str).strip():
+        try:
+            submission_start = datetime.fromisoformat(str(submission_start_str).replace('Z', '+00:00'))
+        except Exception:
+            return jsonify({'error': 'Invalid ISO submission start date format'}), 400
+        if submission_start >= due_date:
+            return jsonify({'error': 'Submission start date/time must be earlier than the deadline'}), 400
         
     assignment = Assignment(
         title=title,
@@ -276,6 +286,7 @@ def create_assignment():
         teacher_id=teacher.id,
         type=work_type,
         max_marks=max_marks,
+        submission_start=submission_start,
         due_date=due_date,
         is_published=True,
         allow_resubmission=allow_resubmission
@@ -353,6 +364,23 @@ def update_assignment(assign_id):
             assignment.due_date = datetime.fromisoformat(str(data['due_date']).replace('Z', '+00:00'))
         except Exception:
             pass
+    if 'submission_start' in data:
+        raw_start = data['submission_start']
+        if raw_start is None or str(raw_start).strip() == '':
+            assignment.submission_start = None
+        else:
+            try:
+                parsed_start = datetime.fromisoformat(str(raw_start).replace('Z', '+00:00'))
+                due_cmp = assignment.due_date
+                if due_cmp and due_cmp.tzinfo is None:
+                    due_cmp = due_cmp.replace(tzinfo=timezone.utc)
+                if parsed_start.tzinfo is None:
+                    parsed_start = parsed_start.replace(tzinfo=timezone.utc)
+                if due_cmp and parsed_start >= due_cmp:
+                    return jsonify({'error': 'Submission start date/time must be earlier than the deadline'}), 400
+                assignment.submission_start = parsed_start
+            except Exception:
+                return jsonify({'error': 'Invalid submission start date format'}), 400
             
     db.session.commit()
     log_audit(user_id, 'UPDATE_ASSIGNMENT', 'assignment', assignment.id, f"Teacher adjusted marks to {assignment.max_marks} for {assignment.title}")
@@ -398,6 +426,34 @@ def delete_assignment(assign_id):
     return jsonify({'message': 'Coursework deleted successfully'}), 200
 
 
+@assignment_bp.route('/attachments/<int:att_id>', methods=['DELETE'])
+@role_required('teacher', 'admin')
+def delete_assignment_attachment(att_id):
+    """Allow teacher or admin to delete an individual posted material/attachment."""
+    user_id = int(get_jwt_identity())
+    user = User.query.get(user_id)
+    att = AssignmentAttachment.query.get_or_404(att_id)
+    assignment = att.assignment
+
+    if user.role == 'teacher':
+        teacher = TeacherProfile.query.filter_by(user_id=user_id).first()
+        if not teacher or not assignment or assignment.teacher_id != teacher.id:
+            return jsonify({'error': 'You can only delete materials posted by your account'}), 403
+
+    try:
+        if att.file_path and os.path.exists(att.file_path):
+            os.remove(att.file_path)
+    except Exception:
+        pass
+
+    orig_name = att.original_name
+    db.session.delete(att)
+    db.session.commit()
+    log_audit(user_id, 'DELETE_ASSIGNMENT_MATERIAL', 'assignment_attachment', att_id, f"Deleted material '{orig_name}'")
+
+    return jsonify({'message': 'Posted material deleted successfully'}), 200
+
+
 @assignment_bp.route('/<int:assign_id>/submit', methods=['POST'])
 @role_required('student')
 def submit_assignment(assign_id):
@@ -416,6 +472,13 @@ def submit_assignment(assign_id):
         return jsonify({'error': 'Resubmission is not permitted for this assignment'}), 400
         
     now = datetime.now(timezone.utc)
+    if assignment.submission_start:
+        sub_start = assignment.submission_start
+        if sub_start.tzinfo is None:
+            sub_start = sub_start.replace(tzinfo=timezone.utc)
+        if now < sub_start:
+            return jsonify({'error': f"Submission window opens on {sub_start.strftime('%Y-%m-%d %H:%M UTC')}"}), 400
+
     due_date = assignment.due_date
     if due_date:
         if due_date.tzinfo is None:
@@ -673,8 +736,8 @@ def evaluate_assignment_batch(assign_id):
     }), 200
 
 
-def _serve_assignment_file(file_name, as_attachment=True):
-    # Support token from Authorization header or ?token= query parameter
+def _authorize_and_locate_file(file_name):
+    """Authorize token access and resolve target assignment/submission file record."""
     from flask_jwt_extended import decode_token
     token = None
     auth_header = request.headers.get('Authorization')
@@ -682,35 +745,43 @@ def _serve_assignment_file(file_name, as_attachment=True):
         token = auth_header.split(' ')[1]
     elif request.args.get('token'):
         token = request.args.get('token')
-        
+
     if not token:
-        return jsonify({'error': 'Authorization token is missing', 'message': 'Missing token header or parameter'}), 401
-        
+        return None, (jsonify({'error': 'Authorization token is missing', 'message': 'Missing token header or parameter'}), 401)
+
     try:
         decoded = decode_token(token)
         user_id = int(decoded['sub'])
     except Exception as e:
-        return jsonify({'error': 'Invalid or expired token', 'message': str(e)}), 401
-        
+        return None, (jsonify({'error': 'Invalid or expired token', 'message': str(e)}), 401)
+
     user = User.query.get(user_id)
     if not user:
-        return jsonify({'error': 'Unauthorized user'}), 401
-        
+        return None, (jsonify({'error': 'Unauthorized user'}), 401)
+
     attachment = AssignmentAttachment.query.filter_by(file_name=file_name).first()
     sub_file = SubmissionFile.query.filter_by(file_name=file_name).first()
-    
+
     target_record = attachment or sub_file
     if not target_record:
-        return jsonify({'error': 'File not found'}), 404
-        
-    # Enforce role isolation: student can only download general attachments or their own submitted files
+        return None, (jsonify({'error': 'File not found'}), 404)
+
+    # Enforce role isolation: student can only access general attachments or their own submitted files
     if user.role == 'student' and sub_file:
         if sub_file.submission.student.user_id != user_id:
-            return jsonify({'error': 'Forbidden: You cannot access files submitted by another student'}), 403
-            
+            return None, (jsonify({'error': 'Forbidden: You cannot access files submitted by another student'}), 403)
+
     if not os.path.exists(target_record.file_path):
-        return jsonify({'error': 'File not found on storage server'}), 404
-        
+        return None, (jsonify({'error': 'File not found on storage server'}), 404)
+
+    return target_record, None
+
+
+def _serve_assignment_file(file_name, as_attachment=True):
+    target_record, err_resp = _authorize_and_locate_file(file_name)
+    if err_resp:
+        return err_resp
+
     ext = (target_record.file_type or '').lower()
     if not ext and '.' in target_record.original_name:
         ext = target_record.original_name.rsplit('.', 1)[-1].lower()
@@ -729,6 +800,82 @@ def _serve_assignment_file(file_name, as_attachment=True):
     )
 
 
+def _extract_docx_html(file_path):
+    """Extract readable paragraphs and tables from a .docx archive using Python stdlib."""
+    import html as html_lib
+    import zipfile
+    import xml.etree.ElementTree as ET
+
+    ns = {'w': 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'}
+    parts = []
+    with zipfile.ZipFile(file_path, 'r') as zf:
+        if 'word/document.xml' not in zf.namelist():
+            raise ValueError('Not a valid .docx document')
+        root = ET.fromstring(zf.read('word/document.xml'))
+
+    body = root.find('w:body', ns)
+    if body is None:
+        return '<p>(Empty document)</p>'
+
+    for child in body:
+        tag = child.tag.split('}')[-1]
+        if tag == 'p':
+            texts = [t.text for t in child.findall('.//w:t', ns) if t.text]
+            line = ''.join(texts).strip()
+            if line:
+                parts.append(f"<p>{html_lib.escape(line)}</p>")
+        elif tag == 'tbl':
+            rows_html = []
+            for tr in child.findall('.//w:tr', ns):
+                cells_html = []
+                for tc in tr.findall('.//w:tc', ns):
+                    c_texts = []
+                    for p in tc.findall('.//w:p', ns):
+                        p_txt = ''.join(t.text for t in p.findall('.//w:t', ns) if t.text).strip()
+                        if p_txt:
+                            c_texts.append(html_lib.escape(p_txt))
+                    cells_html.append(f"<td>{'<br/>'.join(c_texts)}</td>")
+                if cells_html:
+                    rows_html.append(f"<tr>{''.join(cells_html)}</tr>")
+            if rows_html:
+                parts.append(f"<table>{''.join(rows_html)}</table>")
+
+    return '\n'.join(parts) if parts else '<p>(Document contains no readable text)</p>'
+
+
+def _extract_legacy_doc_html(file_path):
+    """Best-effort readable text extraction for legacy binary .doc files."""
+    import html as html_lib
+    import re
+
+    with open(file_path, 'rb') as f:
+        raw = f.read()
+
+    # Try UTF-16LE runs (standard Word Unicode stream) and ASCII fallback
+    utf16_chunks = re.findall(rb'(?:[\x20-\x7e\r\n\t]\x00){4,}', raw)
+    lines = []
+    for chunk in utf16_chunks:
+        try:
+            text = chunk.decode('utf-16-le', errors='ignore').strip()
+            if text and not any(skip in text for skip in ('Microsoft Word', 'MSWordDoc', 'Root Entry', 'Word.Document')):
+                lines.append(text)
+        except Exception:
+            continue
+
+    if not lines:
+        ascii_chunks = re.findall(rb'[\x20-\x7e\r\n\t]{5,}', raw)
+        lines = [c.decode('latin-1', errors='ignore').strip() for c in ascii_chunks if c.strip()]
+
+    paragraphs = []
+    for block in lines[:500]:
+        for sub in block.splitlines():
+            clean = sub.strip()
+            if clean:
+                paragraphs.append(f"<p>{html_lib.escape(clean)}</p>")
+
+    return '\n'.join(paragraphs) if paragraphs else '<p>Unable to extract inline text from this .doc binary. Please use Download to open it in Microsoft Word.</p>'
+
+
 @assignment_bp.route('/files/download/<string:file_name>', methods=['GET'])
 def download_file(file_name):
     return _serve_assignment_file(file_name, as_attachment=True)
@@ -737,3 +884,44 @@ def download_file(file_name):
 @assignment_bp.route('/files/view/<string:file_name>', methods=['GET'])
 def view_file(file_name):
     return _serve_assignment_file(file_name, as_attachment=False)
+
+
+@assignment_bp.route('/files/preview/<string:file_name>', methods=['GET'])
+def preview_file(file_name):
+    """Return safe HTML preview for Word (.docx / .doc) and plain-text files."""
+    import html as html_lib
+
+    target_record, err_resp = _authorize_and_locate_file(file_name)
+    if err_resp:
+        return err_resp
+
+    ext = (target_record.file_type or '').lower()
+    if not ext and '.' in target_record.original_name:
+        ext = target_record.original_name.rsplit('.', 1)[-1].lower()
+
+    note = None
+    try:
+        if ext == 'docx':
+            try:
+                content_html = _extract_docx_html(target_record.file_path)
+            except Exception:
+                # Some files saved with .docx extension may actually be binary .doc or RTF
+                content_html = _extract_legacy_doc_html(target_record.file_path)
+                note = 'Rendered using fallback document text extractor.'
+        elif ext == 'doc':
+            content_html = _extract_legacy_doc_html(target_record.file_path)
+            note = 'Legacy .doc preview (download original for exact page layout & images).'
+        elif ext in ('txt', 'md', 'csv', 'json', 'log'):
+            with open(target_record.file_path, 'r', encoding='utf-8', errors='replace') as f:
+                content_html = f"<pre>{html_lib.escape(f.read())}</pre>"
+        else:
+            return jsonify({'error': f'HTML preview not supported for .{ext} files'}), 400
+    except Exception as exc:
+        return jsonify({'error': f'Could not generate document preview: {str(exc)}'}), 500
+
+    return jsonify({
+        'file_name': target_record.original_name,
+        'file_type': ext,
+        'html': content_html,
+        'note': note
+    }), 200

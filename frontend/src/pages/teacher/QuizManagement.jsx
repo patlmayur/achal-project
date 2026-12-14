@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../api/axios';
 import Modal from '../../components/common/Modal';
+import StudentAvatar from '../../components/common/StudentAvatar';
 import {
   HelpCircle,
   Plus,
@@ -11,7 +12,12 @@ import {
   Calendar,
   AlertCircle,
   Award,
-  Pencil
+  Pencil,
+  ShieldAlert,
+  ShieldCheck,
+  Camera,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import {
   BarChart,
@@ -28,13 +34,14 @@ const QuizManagement = () => {
   const [loading, setLoading] = useState(true);
   const [assignedClasses, setAssignedClasses] = useState([]);
 
-  // Create Quiz Modal
+  // Create Quiz Modal (Teacher freely decides Submission Start & Deadline Date/Time)
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [selectedClassId, setSelectedClassId] = useState('');
   const [selectedSubjectId, setSelectedSubjectId] = useState('');
   const [durationMinutes, setDurationMinutes] = useState(20);
+  const [startTime, setStartTime] = useState('');
   const [deadline, setDeadline] = useState('');
   const [questions, setQuestions] = useState([
     {
@@ -54,11 +61,13 @@ const QuizManagement = () => {
   // Analytics Modal
   const [isAnalyticsOpen, setIsAnalyticsOpen] = useState(false);
   const [analyticsData, setAnalyticsData] = useState(null);
+  const [expandedAttemptId, setExpandedAttemptId] = useState(null);
 
   // Edit Quiz / Extend Deadline Modal
   const [editingQuiz, setEditingQuiz] = useState(null);
   const [editTitle, setEditTitle] = useState('');
   const [editDuration, setEditDuration] = useState(20);
+  const [editStartTime, setEditStartTime] = useState('');
   const [editDeadline, setEditDeadline] = useState('');
   const [isEditSaving, setIsEditSaving] = useState(false);
   const [editError, setEditError] = useState('');
@@ -134,7 +143,15 @@ const QuizManagement = () => {
 
     // Validation
     if (!title || !selectedClassId || !selectedSubjectId || !deadline) {
-      setFormError('Please fill in title, class, subject, and deadline.');
+      setFormError('Please fill in title, class, subject, and deadline date & time.');
+      return;
+    }
+    if (new Date(deadline) <= new Date()) {
+      setFormError('Submission deadline must be in the future so students can attempt this quiz.');
+      return;
+    }
+    if (startTime && new Date(startTime) >= new Date(deadline)) {
+      setFormError('Submission Start Date & Time must be earlier than the Deadline Date & Time.');
       return;
     }
     for (let i = 0; i < questions.length; i++) {
@@ -158,6 +175,7 @@ const QuizManagement = () => {
         class_id: selectedClassId,
         subject_id: selectedSubjectId,
         duration_minutes: durationMinutes,
+        start_time: startTime ? new Date(startTime).toISOString() : null,
         deadline: new Date(deadline).toISOString(),
         questions,
         is_published: true,
@@ -168,6 +186,8 @@ const QuizManagement = () => {
       // Reset
       setTitle('');
       setDescription('');
+      setStartTime('');
+      setDeadline('');
       setQuestions([
         {
           question_text: '',
@@ -191,6 +211,7 @@ const QuizManagement = () => {
     try {
       const res = await api.get(`/quizzes/${quizId}/analytics`);
       setAnalyticsData(res.data);
+      setExpandedAttemptId(null);
       setIsAnalyticsOpen(true);
     } catch (err) {
       alert('Failed to load quiz analytics');
@@ -209,6 +230,7 @@ const QuizManagement = () => {
     setEditingQuiz(q);
     setEditTitle(q.title || '');
     setEditDuration(q.duration_minutes || 20);
+    setEditStartTime(toLocalDateTimeInput(q.start_time));
     setEditDeadline(toLocalDateTimeInput(q.deadline));
     setEditError('');
   };
@@ -219,12 +241,17 @@ const QuizManagement = () => {
       setEditError('Please provide a valid title and deadline.');
       return;
     }
+    if (editStartTime && new Date(editStartTime) >= new Date(editDeadline)) {
+      setEditError('Submission Start Date & Time must be earlier than the Deadline Date & Time.');
+      return;
+    }
     try {
       setIsEditSaving(true);
       setEditError('');
       await api.put(`/quizzes/${editingQuiz.id}`, {
         title: editTitle,
         duration_minutes: parseInt(editDuration, 10) || 20,
+        start_time: editStartTime ? new Date(editStartTime).toISOString() : '',
         deadline: new Date(editDeadline).toISOString()
       });
       setEditingQuiz(null);
@@ -233,6 +260,18 @@ const QuizManagement = () => {
       setEditError(err.response?.data?.error || 'Failed to update quiz deadline');
     } finally {
       setIsEditSaving(false);
+    }
+  };
+
+  const handleDeleteQuiz = async (q) => {
+    if (!window.confirm(`Delete posted quiz "${q.title}" and all its student attempts?`)) {
+      return;
+    }
+    try {
+      await api.delete(`/quizzes/${q.id}`);
+      fetchQuizzes();
+    } catch (err) {
+      alert(err.response?.data?.error || 'Failed to delete quiz');
     }
   };
 
@@ -247,7 +286,10 @@ const QuizManagement = () => {
           </p>
         </div>
         <button
-          onClick={() => setIsCreateOpen(true)}
+          onClick={() => {
+            setFormError('');
+            setIsCreateOpen(true);
+          }}
           className="px-4 py-2.5 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white rounded-xl font-semibold text-xs shadow-md shadow-indigo-500/20 flex items-center gap-2 transition"
         >
           <Plus className="w-4 h-4" />
@@ -294,44 +336,75 @@ const QuizManagement = () => {
                       <span className="block text-[11px] text-slate-400">{q.duration_minutes} Mins • {q.question_count} Questions</span>
                     </td>
                     <td className="py-3.5 px-4">
-                      <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 font-bold border border-emerald-100">
-                        {q.attempt_count} Attempts
-                      </span>
+                      <div className="flex flex-col items-start gap-1">
+                        <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 font-bold border border-emerald-100">
+                          {q.attempt_count} Attempts
+                        </span>
+                        {(q.total_warnings || 0) > 0 ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 font-bold border border-rose-200 text-[10px]">
+                            <ShieldAlert className="w-3 h-3" />
+                            {q.total_warnings} Warning{q.total_warnings > 1 ? 's' : ''} ({q.flagged_attempts_count || 0} student{(q.flagged_attempts_count || 0) === 1 ? '' : 's'})
+                          </span>
+                        ) : q.attempt_count > 0 ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold text-[10px]">
+                            <ShieldCheck className="w-3 h-3 text-emerald-600" />
+                            Proctored Clean
+                          </span>
+                        ) : null}
+                      </div>
                     </td>
                     <td className="py-3.5 px-4 text-slate-500">
+                      {q.start_time && (
+                        <div className="text-[11px] text-emerald-700 font-medium">
+                          Opens: {new Date(q.start_time).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                        </div>
+                      )}
                       <div>
-                        {q.deadline ? new Date(q.deadline).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'No deadline'}
+                        Due: {q.deadline ? new Date(q.deadline).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'No deadline'}
                       </div>
                       {q.deadline && (
                         <span
-                          className={`inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                            new Date(q.deadline) < new Date()
+                          className={`inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${new Date(q.deadline) < new Date()
                               ? 'bg-rose-100 text-rose-700'
-                              : 'bg-emerald-100 text-emerald-700'
-                          }`}
+                              : q.start_time && new Date(q.start_time) > new Date()
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-emerald-100 text-emerald-700'
+                            }`}
                         >
-                          {new Date(q.deadline) < new Date() ? 'Closed' : 'Active'}
+                          {new Date(q.deadline) < new Date()
+                            ? 'Closed'
+                            : q.start_time && new Date(q.start_time) > new Date()
+                              ? 'Scheduled'
+                              : 'Active'}
                         </span>
                       )}
                     </td>
                     <td className="py-3.5 px-4 text-right">
-                      <div className="inline-flex items-center gap-2 justify-end">
+                      <div className="inline-flex items-center gap-1.5 justify-end">
                         <button
                           type="button"
                           onClick={() => handleOpenEditQuiz(q)}
-                          className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs transition flex items-center gap-1"
-                          title="Edit or Extend Deadline"
+                          className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs transition flex items-center gap-1"
+                          title="Edit Schedule or Extend Deadline"
                         >
                           <Pencil className="w-3.5 h-3.5" />
-                          Extend
+                          Edit
                         </button>
                         <button
                           type="button"
                           onClick={() => handleOpenAnalytics(q.id)}
-                          className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-xl font-bold text-xs transition flex items-center gap-1.5"
+                          className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-xl font-bold text-xs transition flex items-center gap-1"
                         >
                           <BarChart3 className="w-3.5 h-3.5" />
                           Analytics
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteQuiz(q)}
+                          className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-xl transition"
+                          title="Delete Posted Quiz"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     </td>
@@ -405,7 +478,24 @@ const QuizManagement = () => {
             </div>
 
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Submission Deadline</label>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Submission Open Date &amp; Time <span className="text-slate-400 font-normal">(Optional)</span>
+              </label>
+              <input
+                type="datetime-local"
+                value={startTime}
+                onChange={(e) => setStartTime(e.target.value)}
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium focus:ring-2 focus:ring-indigo-500"
+              />
+              <p className="text-[10px] text-slate-400 mt-1">
+                Leave empty to open immediately, or set when students can begin.
+              </p>
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Submission Deadline Date &amp; Time <span className="text-indigo-600 font-normal">(Teacher Decided) *</span>
+              </label>
               <input
                 type="datetime-local"
                 required
@@ -413,6 +503,9 @@ const QuizManagement = () => {
                 onChange={(e) => setDeadline(e.target.value)}
                 className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium focus:ring-2 focus:ring-indigo-500"
               />
+              <p className="text-[10px] text-slate-400 mt-1">
+                Set the exact date &amp; time chosen by you.
+              </p>
             </div>
 
             <div>
@@ -505,11 +598,10 @@ const QuizManagement = () => {
                           placeholder={`Option ${String.fromCharCode(65 + optIdx)}`}
                           value={opt.option_text}
                           onChange={(e) => handleOptionText(qIdx, optIdx, e.target.value)}
-                          className={`flex-1 px-3 py-1.5 rounded-xl border text-xs ${
-                            opt.is_correct
+                          className={`flex-1 px-3 py-1.5 rounded-xl border text-xs ${opt.is_correct
                               ? 'bg-emerald-50/60 border-emerald-300 font-semibold text-emerald-900'
                               : 'bg-white border-slate-200'
-                          }`}
+                            }`}
                         />
                       </div>
                     ))}
@@ -548,7 +640,7 @@ const QuizManagement = () => {
         {analyticsData && (
           <div className="space-y-6 text-xs">
             {/* KPI Cards */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-center">
               <div className="p-3 rounded-2xl bg-indigo-50 border border-indigo-100">
                 <span className="text-[11px] text-indigo-600 font-medium">Participation</span>
                 <p className="text-xl font-bold text-indigo-900 mt-0.5">
@@ -566,10 +658,27 @@ const QuizManagement = () => {
                 <p className="text-xl font-bold text-purple-900 mt-0.5">{analyticsData.average_score} pts</p>
                 <span className="text-[10px] text-purple-500 font-semibold">Mean score</span>
               </div>
-              <div className="p-3 rounded-2xl bg-rose-50 border border-rose-100">
-                <span className="text-[11px] text-rose-600 font-medium">Lowest Score</span>
-                <p className="text-xl font-bold text-rose-900 mt-0.5">{analyticsData.lowest_score} pts</p>
-                <span className="text-[10px] text-rose-500 font-semibold">Min score</span>
+              <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+                <span className="text-[11px] text-slate-600 font-medium">Lowest Score</span>
+                <p className="text-xl font-bold text-slate-900 mt-0.5">{analyticsData.lowest_score} pts</p>
+                <span className="text-[10px] text-slate-500 font-semibold">Min score</span>
+              </div>
+              <div className={`p-3 rounded-2xl border ${(analyticsData.total_warnings || 0) > 0
+                  ? 'bg-rose-50 border-rose-200'
+                  : 'bg-emerald-50 border-emerald-100'
+                }`}>
+                <span className={`text-[11px] font-medium ${(analyticsData.total_warnings || 0) > 0 ? 'text-rose-600' : 'text-emerald-600'
+                  }`}>
+                  Proctoring Alerts
+                </span>
+                <p className={`text-xl font-bold mt-0.5 ${(analyticsData.total_warnings || 0) > 0 ? 'text-rose-900' : 'text-emerald-900'
+                  }`}>
+                  {analyticsData.total_warnings || 0}
+                </p>
+                <span className={`text-[10px] font-semibold ${(analyticsData.total_warnings || 0) > 0 ? 'text-rose-600' : 'text-emerald-600'
+                  }`}>
+                  {analyticsData.flagged_attempts_count || 0} Flagged Student{(analyticsData.flagged_attempts_count || 0) === 1 ? '' : 's'}
+                </span>
               </div>
             </div>
 
@@ -589,34 +698,111 @@ const QuizManagement = () => {
               </div>
             </div>
 
-            {/* Student Scores Table */}
+            {/* Student Scores & Biometric Proctoring Table */}
             <div>
-              <h4 className="font-bold text-slate-800 mb-2">Individual Student Attempts</h4>
-              <div className="max-h-60 overflow-y-auto border border-slate-100 rounded-2xl">
+              <h4 className="font-bold text-slate-800 mb-2">Individual Student Attempts &amp; Biometric Proctoring Logs</h4>
+              <div className="max-h-72 overflow-y-auto border border-slate-100 rounded-2xl">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 text-slate-500 font-semibold uppercase">
+                  <thead className="bg-slate-50 text-slate-500 font-semibold uppercase sticky top-0 z-10">
                     <tr>
-                      <th className="py-2.5 px-3">Roll No</th>
                       <th className="py-2.5 px-3">Student</th>
                       <th className="py-2.5 px-3">Score</th>
-                      <th className="py-2.5 px-3">Percentage</th>
+                      <th className="py-2.5 px-3">Biometric Cam</th>
+                      <th className="py-2.5 px-3">Warnings</th>
                       <th className="py-2.5 px-3 text-right">Submitted At</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {analyticsData.attempts.map((att) => (
-                      <tr key={att.id} className="hover:bg-slate-50">
-                        <td className="py-2.5 px-3 font-mono font-bold text-slate-700">{att.roll_number}</td>
-                        <td className="py-2.5 px-3 font-bold text-slate-800">{att.student_name}</td>
-                        <td className="py-2.5 px-3 font-bold text-indigo-600">
-                          {att.score} / {att.total_marks}
-                        </td>
-                        <td className="py-2.5 px-3 font-semibold text-slate-700">{att.percentage}%</td>
-                        <td className="py-2.5 px-3 text-right text-slate-400 font-mono">
-                          {att.submit_time ? new Date(att.submit_time).toLocaleString([], { hour: '2-digit', minute: '2-digit', month: 'short', day: 'numeric' }) : ''}
-                        </td>
-                      </tr>
-                    ))}
+                    {analyticsData.attempts.map((att) => {
+                      const warnCount = att.warning_count || 0;
+                      const logs = (att.proctoring_logs || []).filter((l) => l.severity !== 'info');
+                      const isExpanded = expandedAttemptId === att.id;
+                      return (
+                        <React.Fragment key={att.id}>
+                          <tr className="hover:bg-slate-50">
+                            <td className="py-2.5 px-3">
+                              <div className="flex items-center gap-2.5">
+                                <StudentAvatar
+                                  photoUrl={att.student_photo}
+                                  name={att.student_name}
+                                  rollNumber={att.roll_number}
+                                  size="sm"
+                                />
+                                <div>
+                                  <p className="font-bold text-slate-800">{att.student_name}</p>
+                                  <p className="text-[10px] font-mono text-slate-500">{att.roll_number}</p>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <span className="font-bold text-indigo-600">
+                                {att.score} / {att.total_marks}
+                              </span>
+                              <span className="block text-[10px] text-slate-500">{att.percentage}%</span>
+                            </td>
+                            <td className="py-2.5 px-3">
+                              {att.camera_verified ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-[10px]">
+                                  <Camera className="w-3 h-3" /> Verified
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 font-semibold text-[10px]">
+                                  Not Logged
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              {warnCount > 0 ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedAttemptId(isExpanded ? null : att.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[10px] transition"
+                                >
+                                  <ShieldAlert className="w-3 h-3" />
+                                  {warnCount} Warning{warnCount > 1 ? 's' : ''}
+                                  {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                                </button>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold text-[10px]">
+                                  <ShieldCheck className="w-3 h-3" /> 0 (Clean)
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 text-right text-slate-400 font-mono">
+                              {att.submit_time ? new Date(att.submit_time).toLocaleString([], { hour: '2-digit', minute: '2-digit', month: 'short', day: 'numeric' }) : ''}
+                            </td>
+                          </tr>
+                          {isExpanded && logs.length > 0 && (
+                            <tr className="bg-rose-50/50">
+                              <td colSpan={5} className="px-4 py-3">
+                                <p className="text-[11px] font-bold text-rose-800 mb-1.5">
+                                  Detected Movement &amp; Action Warnings ({logs.length}):
+                                </p>
+                                <div className="space-y-1">
+                                  {logs.map((log, lIdx) => (
+                                    <div key={lIdx} className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-white px-3 py-1.5 rounded-lg border border-rose-200/80">
+                                      <div className="flex items-center gap-2">
+                                        <span className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase ${log.severity === 'critical'
+                                            ? 'bg-rose-100 text-rose-700'
+                                            : 'bg-amber-100 text-amber-800'
+                                          }`}>
+                                          {log.event_type}
+                                        </span>
+                                        <span className="font-semibold text-slate-800">{log.label}</span>
+                                        {log.details && <span className="text-slate-400">({log.details})</span>}
+                                      </div>
+                                      <span className="font-mono text-[10px] text-slate-400">
+                                        {log.timestamp ? new Date(log.timestamp).toLocaleTimeString() : ''}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -670,7 +856,16 @@ const QuizManagement = () => {
             />
           </div>
           <div>
-            <label className="block font-semibold text-slate-700 mb-1">Submission Deadline</label>
+            <label className="block font-semibold text-slate-700 mb-1">Submission Open Date &amp; Time (Optional)</label>
+            <input
+              type="datetime-local"
+              value={editStartTime}
+              onChange={(e) => setEditStartTime(e.target.value)}
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-medium focus:ring-2 focus:ring-indigo-500"
+            />
+          </div>
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">Submission Deadline Date &amp; Time *</label>
             <input
               type="datetime-local"
               required
